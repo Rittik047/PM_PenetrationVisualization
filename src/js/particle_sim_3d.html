@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Particle Penetration Simulation — ICRP 66 HRTM</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Outfit:wght@300;500;700;900&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #06060c;
+    color: #c8c8d8;
+    font-family: 'JetBrains Mono', monospace;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #canvas-container {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+  }
+
+  /* ── HUD overlay ── */
+  #hud {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  #hud > * { pointer-events: auto; }
+
+  /* Title */
+  #title-bar {
+    position: absolute;
+    top: 16px; left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    pointer-events: none;
+  }
+  #title-bar h1 {
+    font-family: 'Outfit', sans-serif;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: -0.5px;
+    color: #fff;
+    text-shadow: 0 0 30px rgba(255,255,255,0.15);
+  }
+  #title-bar .sub {
+    font-size: 9px;
+    opacity: 0.35;
+    margin-top: 3px;
+  }
+
+  /* PM toggle */
+  #pm-toggle {
+    position: absolute;
+    top: 80px; left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+    background: #0c0c1a99;
+    backdrop-filter: blur(10px);
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid #1a1a2e;
+  }
+  .pm-btn {
+    padding: 5px 10px;
+    border-radius: 5px;
+    border: 1px solid #222244;
+    background: transparent;
+    color: #666688;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .pm-btn.active {
+    font-weight: 700;
+    box-shadow: 0 0 12px var(--btn-color, #fff);
+  }
+  .pm-btn:hover { border-color: #444466; }
+
+  /* Stats panel */
+  #stats-panel {
+    position: absolute;
+    top: 130px; right: 16px;
+    width: 200px;
+    background: #0c0c1add;
+    backdrop-filter: blur(12px);
+    border: 1px solid #1a1a2e;
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 10px;
+  }
+  #stats-panel h3 {
+    font-family: 'Outfit', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    opacity: 0.7;
+  }
+  .stat-bar {
+    height: 3px;
+    background: #111122;
+    border-radius: 2px;
+    margin-bottom: 6px;
+    overflow: hidden;
+  }
+  .stat-fill { height: 100%; border-radius: 2px; transition: width 0.5s; }
+
+  /* Physics panel */
+  #physics-panel {
+    position: absolute;
+    bottom: 16px; left: 16px;
+    width: 230px;
+    background: #0c0c1add;
+    backdrop-filter: blur(12px);
+    border: 1px solid #1a1a2e;
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 9px;
+  }
+  #physics-panel h4 {
+    font-family: 'Outfit', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 6px;
+    opacity: 0.6;
+  }
+  .phys-row { display: flex; justify-content: space-between; margin-bottom: 3px; opacity: 0.5; }
+  .phys-val { font-weight: 600; opacity: 1; }
+
+  /* Controls */
+  #controls {
+    position: absolute;
+    bottom: 16px; right: 16px;
+    display: flex;
+    gap: 6px;
+  }
+  .ctrl-btn {
+    padding: 8px 14px;
+    border-radius: 6px;
+    border: 1px solid #333355;
+    background: #0c0c1add;
+    backdrop-filter: blur(8px);
+    color: #c8c8d8;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .ctrl-btn:hover { border-color: #555577; }
+
+  /* Mechanism indicator */
+  #mechanism {
+    position: absolute;
+    bottom: 16px; left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    background: #0c0c1add;
+    backdrop-filter: blur(8px);
+    padding: 8px 16px;
+    border-radius: 8px;
+    border: 1px solid #1a1a2e;
+    font-size: 9px;
+    opacity: 0.6;
+    max-width: 350px;
+  }
+
+  /* Instruction toast */
+  #nav-hint {
+    position: absolute;
+    top: 115px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    opacity: 0.3;
+    pointer-events: none;
+    transition: opacity 2s;
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="hud">
+  <div id="title-bar">
+    <h1 id="main-title">3D Particle Penetration Simulation</h1>
+    <div class="sub">ICRP 66 · Weibel Model A · CAD Navigation (scroll to zoom, drag to orbit)</div>
+  </div>
+
+  <div id="nav-hint">🖱 Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom</div>
+
+  <div id="pm-toggle"></div>
+
+  <div id="stats-panel">
+    <h3 id="bin-label">PM₂.₅</h3>
+    <div id="bin-desc" style="font-size:9px;opacity:0.4;margin-bottom:10px;">—</div>
+    <div id="stats-content"></div>
+    <div style="margin-top:10px;font-size:9px;opacity:0.4;">
+      <div id="live-count">Particles: 0</div>
+    </div>
+  </div>
+
+  <div id="physics-panel">
+    <h4>PARTICLE PHYSICS</h4>
+    <div id="physics-content"></div>
+  </div>
+
+  <div id="mechanism"></div>
+
+  <div id="controls">
+    <button class="ctrl-btn" id="btn-pause">⏸ Pause</button>
+    <button class="ctrl-btn" id="btn-reset">↻ Reset</button>
+    <button class="ctrl-btn" id="btn-wireframe">◉ Wireframe</button>
+    <button class="ctrl-btn" id="btn-xray">☢ X-Ray</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════
+// ORBIT CONTROLS (inline minimal implementation)
+// ═══════════════════════════════════════════════════════════════
+class SimpleOrbitControls {
+  constructor(camera, domElement) {
+    this.camera = camera;
+    this.dom = domElement;
+    this.target = new THREE.Vector3(0, 2, 0);
+    this.spherical = new THREE.Spherical();
+    this.sphericalDelta = new THREE.Spherical();
+    this.panOffset = new THREE.Vector3();
+    this.rotateSpeed = 0.8;
+    this.panSpeed = 0.5;
+    this.zoomSpeed = 1.2;
+    this.minDistance = 2;
+    this.maxDistance = 30;
+    this.isMouseDown = false;
+    this.mouseButton = -1;
+    this.lastMouse = { x: 0, y: 0 };
+    this.damping = 0.92;
+
+    const offset = new THREE.Vector3().copy(camera.position).sub(this.target);
+    this.spherical.setFromVector3(offset);
+
+    domElement.addEventListener('mousedown', e => this.onDown(e));
+    domElement.addEventListener('mousemove', e => this.onMove(e));
+    domElement.addEventListener('mouseup', () => this.isMouseDown = false);
+    domElement.addEventListener('wheel', e => this.onWheel(e), { passive: false });
+    domElement.addEventListener('contextmenu', e => e.preventDefault());
+    
+    // Touch
+    domElement.addEventListener('touchstart', e => {
+      if (e.touches.length === 1) {
+        this.isMouseDown = true;
+        this.mouseButton = 0;
+        this.lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
+    });
+    domElement.addEventListener('touchmove', e => {
+      if (e.touches.length === 1 && this.isMouseDown) {
+        const dx = e.touches[0].clientX - this.lastMouse.x;
+        const dy = e.touches[0].clientY - this.lastMouse.y;
+        this.lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        this.sphericalDelta.theta -= dx * 0.005 * this.rotateSpeed;
+        this.sphericalDelta.phi -= dy * 0.005 * this.rotateSpeed;
+      }
+    });
+    domElement.addEventListener('touchend', () => this.isMouseDown = false);
+  }
+
+  onDown(e) {
+    this.isMouseDown = true;
+    this.mouseButton = e.button;
+    this.lastMouse = { x: e.clientX, y: e.clientY };
+  }
+
+  onMove(e) {
+    if (!this.isMouseDown) return;
+    const dx = e.clientX - this.lastMouse.x;
+    const dy = e.clientY - this.lastMouse.y;
+    this.lastMouse = { x: e.clientX, y: e.clientY };
+
+    if (this.mouseButton === 0) {
+      // Orbit
+      this.sphericalDelta.theta -= dx * 0.005 * this.rotateSpeed;
+      this.sphericalDelta.phi -= dy * 0.005 * this.rotateSpeed;
+    } else if (this.mouseButton === 2) {
+      // Pan
+      const panX = -dx * 0.005 * this.panSpeed;
+      const panY = dy * 0.005 * this.panSpeed;
+      const offset = new THREE.Vector3();
+      offset.copy(this.camera.position).sub(this.target);
+      const dist = offset.length();
+      const up = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(up, offset).normalize();
+      this.panOffset.addScaledVector(right, panX * dist * 0.3);
+      this.panOffset.addScaledVector(up, panY * dist * 0.3);
+    }
+  }
+
+  onWheel(e) {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.1 : 0.9;
+    this.spherical.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this.spherical.radius * factor));
+  }
+
+  update() {
+    this.spherical.theta += this.sphericalDelta.theta;
+    this.spherical.phi += this.sphericalDelta.phi;
+    this.spherical.phi = Math.max(0.1, Math.min(Math.PI - 0.1, this.spherical.phi));
+
+    this.target.add(this.panOffset);
+
+    const offset = new THREE.Vector3().setFromSpherical(this.spherical);
+    this.camera.position.copy(this.target).add(offset);
+    this.camera.lookAt(this.target);
+
+    this.sphericalDelta.theta *= this.damping;
+    this.sphericalDelta.phi *= this.damping;
+    this.panOffset.multiplyScalar(this.damping);
+
+    if (Math.abs(this.sphericalDelta.theta) < 0.0001) this.sphericalDelta.theta = 0;
+    if (Math.abs(this.sphericalDelta.phi) < 0.0001) this.sphericalDelta.phi = 0;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// PHYSICS
+// ═══════════════════════════════════════════════════════════════
+const KB = 1.380649e-23, G_ACC = 9.80665, MU = 1.89e-5;
+const RHO_P = 1000, MFP = 6.87e-8, T_BODY = 310.15;
+
+function Cc(dp) { const Kn = 2*MFP/dp; return 1+Kn*(1.142+0.558*Math.exp(-0.999/Kn)); }
+function Ddiff(dp) { return KB*T_BODY*Cc(dp)/(3*Math.PI*MU*dp); }
+function Vts(dp) { return RHO_P*dp*dp*G_ACC*Cc(dp)/(18*MU); }
+function tauR(dp) { return RHO_P*dp*dp*Cc(dp)/(18*MU); }
+
+function computeDeposition(dp_um) {
+  const dp = dp_um*1e-6, Q = 7.5e-4/((60/12)*0.42), QL = Q*6e4;
+  const IF = 1-0.5*(1-1/(7.6e-4*dp_um*dp_um+1));
+  const da2Q = dp_um*dp_um*QL;
+  const eET1 = IF*0.5*(1-Math.exp(-3.5e-4*da2Q));
+  const eET2i = IF*(1-eET1)*(1/(1+Math.exp(6.84+1.183*Math.log(Math.max(da2Q,1e-30)))));
+  const D = Ddiff(dp);
+  const eET2d = Math.min(IF*0.5*Math.sqrt(D/1e-4), 0.15);
+  const eET2 = Math.min(eET2i+eET2d, 1-eET1);
+  let pen = Math.max(0, IF*(1-eET1/IF-eET2/IF));
+
+  const wd = [18e-3,12.2e-3,8.3e-3,5.6e-3,4.5e-3,3.5e-3,2.8e-3,2.3e-3,1.86e-3,1.54e-3,1.3e-3,1.09e-3,.95e-3,.82e-3,.74e-3,.66e-3,.6e-3,.54e-3,.5e-3,.47e-3,.45e-3,.43e-3,.41e-3,.41e-3];
+  const wl = [120e-3,47.6e-3,19e-3,7.6e-3,12.7e-3,10.7e-3,9e-3,7.6e-3,6.4e-3,5.4e-3,4.6e-3,3.9e-3,3.3e-3,2.7e-3,2.3e-3,2e-3,1.65e-3,1.41e-3,1.17e-3,.99e-3,.83e-3,.7e-3,.59e-3,.5e-3];
+  const wn = [1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144,524288,1048576,2097152,4194304,8388608];
+  const wa = [0,.611,.524,.436,.384,.349,.314,.297,.279,.262,.244,.227,.209,.192,.175,.166,.157,.148,.140,.131,.122,.113,.105,.096];
+  const wr = [0,0,0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2];
+
+  const vts = Vts(dp), tau = tauR(dp);
+  let BB=0, bb=0, AI=0;
+  for (let i=0; i<24; i++) {
+    const U = Q/(wn[i]*Math.PI*(wd[i]/2)**2), R=wd[i]/2;
+    let ei=0;
+    if (wa[i]>0) { const x=wa[i]*(tau*U/wd[i]); ei = x<1 ? 1-(2/Math.PI)*Math.acos(x) : 1; }
+    const es = 1-Math.exp(-4*vts*(wl[i]/Math.max(U,1e-10))*Math.cos(Math.PI/4)/(Math.PI*wd[i]));
+    const Del = U>0 ? D*wl[i]/(U*R*R) : 0;
+    let ed = 0;
+    if (Del>0) {
+      if (Del<.02) ed = Math.max(5.784*Del**(2/3)-4.192*Del, 0);
+      else if (Del<.2) ed = 1-.819*Math.exp(-14.63*Del)-.0976*Math.exp(-89.22*Del);
+      else ed = 1-.819*Math.exp(-14.63*Del);
+      ed = Math.max(0, Math.min(1, ed));
+    }
+    const et = 1-(1-ei)*(1-es)*(1-ed);
+    const d = pen*Math.max(0, Math.min(1, et));
+    pen = Math.max(0, pen-d);
+    if (wr[i]===0) BB+=d; else if (wr[i]===1) bb+=d; else AI+=d;
+  }
+  const ET = eET1+eET2;
+  return { ET, BB, bb, AI, total: ET+BB+bb+AI, exhaled: Math.max(0,IF-ET-BB-bb-AI),
+    Cc_val: Cc(dp), D_val: D, Vts_val: Vts(dp), tau_val: tauR(dp), Kn: 2*MFP/dp };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// PM BINS
+// ═══════════════════════════════════════════════════════════════
+const PM_BINS = {
+  'PM₀.₁': { dp: 0.05, color: 0xFF006E, hex: '#FF006E', label: 'Ultrafine PM₀.₁', desc: 'Viruses, combustion nuclei' },
+  'PM₀.₅': { dp: 0.3, color: 0xFB5607, hex: '#FB5607', label: 'Fine PM₀.₅', desc: 'Car exhaust, smoke' },
+  'PM₁.₀': { dp: 0.7, color: 0xFFBE0B, hex: '#FFBE0B', label: 'Fine PM₁.₀', desc: 'Bacteria, cooking fumes' },
+  'PM₂.₅': { dp: 1.5, color: 0x8AC926, hex: '#8AC926', label: 'Fine PM₂.₅', desc: 'Biomass burning, dust' },
+  'PM₄.₀': { dp: 3.0, color: 0x1982C4, hex: '#1982C4', label: 'Respirable PM₄.₀', desc: 'Construction dust' },
+  'PM₁₀':  { dp: 7.0, color: 0x6A4C93, hex: '#6A4C93', label: 'Coarse PM₁₀', desc: 'Pollen, mold spores' },
+};
+
+let currentBin = 'PM₂.₅';
+let isRunning = true;
+let wireframeMode = false;
+let xrayMode = false;
+let particles = [];
+let particleCount = 0;
+let bodyMeshes = [];
+let organMeshes = {};
+
+// ═══════════════════════════════════════════════════════════════
+// THREE.JS SCENE SETUP
+// ═══════════════════════════════════════════════════════════════
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x06060c, 0.04);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 100);
+camera.position.set(4, 4, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x06060c);
+renderer.outputEncoding = THREE.sRGBEncoding;
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+const controls = new SimpleOrbitControls(camera, renderer.domElement);
+
+// Lighting
+const ambLight = new THREE.AmbientLight(0x334466, 0.5);
+scene.add(ambLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+dirLight.position.set(5, 10, 5);
+scene.add(dirLight);
+
+const rimLight = new THREE.PointLight(0x3A86FF, 0.4, 20);
+rimLight.position.set(-3, 5, -3);
+scene.add(rimLight);
+
+// Grid
+const gridHelper = new THREE.GridHelper(20, 40, 0x111122, 0x0a0a15);
+gridHelper.position.y = -3.5;
+scene.add(gridHelper);
+
+// ═══════════════════════════════════════════════════════════════
+// 3D HUMAN BODY MODEL (procedural)
+// ═══════════════════════════════════════════════════════════════
+const bodyGroup = new THREE.Group();
+scene.add(bodyGroup);
+
+function createOrgan(name, geometry, color, position, opacity = 0.35) {
+  const mat = new THREE.MeshPhongMaterial({
+    color, transparent: true, opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geometry, mat);
+  mesh.position.set(...position);
+  mesh.name = name;
+  bodyGroup.add(mesh);
+  organMeshes[name] = mesh;
+  return mesh;
+}
+
+// Body outline (transparent)
+const bodyMat = new THREE.MeshPhongMaterial({
+  color: 0x3344aa, transparent: true, opacity: 0.04,
+  side: THREE.DoubleSide, depthWrite: false,
+});
+const wireframeMat = new THREE.MeshBasicMaterial({
+  color: 0x222255, wireframe: true, transparent: true, opacity: 0.15,
+});
+
+// Head
+const headGeo = new THREE.SphereGeometry(0.55, 24, 20);
+headGeo.scale(0.85, 1, 0.85);
+const head = new THREE.Mesh(headGeo, bodyMat.clone());
+head.position.set(0, 6.3, 0);
+bodyGroup.add(head);
+bodyMeshes.push(head);
+
+// Head wireframe
+const headWire = new THREE.Mesh(headGeo.clone(), wireframeMat.clone());
+headWire.position.copy(head.position);
+bodyGroup.add(headWire);
+
+// Neck
+const neckGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.6, 12);
+const neck = new THREE.Mesh(neckGeo, bodyMat.clone());
+neck.position.set(0, 5.5, 0);
+bodyGroup.add(neck);
+bodyMeshes.push(neck);
+
+// Torso
+const torsoGeo = new THREE.CylinderGeometry(0.5, 0.45, 3.2, 16);
+torsoGeo.scale(1.3, 1, 0.7);
+const torso = new THREE.Mesh(torsoGeo, bodyMat.clone());
+torso.position.set(0, 3.5, 0);
+bodyGroup.add(torso);
+bodyMeshes.push(torso);
+
+const torsoWire = new THREE.Mesh(torsoGeo.clone(), wireframeMat.clone());
+torsoWire.position.copy(torso.position);
+torsoWire.scale.copy(torso.scale);
+bodyGroup.add(torsoWire);
+
+// Pelvis
+const pelvisGeo = new THREE.SphereGeometry(0.55, 16, 12);
+pelvisGeo.scale(1.3, 0.6, 0.65);
+const pelvis = new THREE.Mesh(pelvisGeo, bodyMat.clone());
+pelvis.position.set(0, 1.6, 0);
+bodyGroup.add(pelvis);
+bodyMeshes.push(pelvis);
+
+// Legs
+for (const sx of [-1, 1]) {
+  const legGeo = new THREE.CylinderGeometry(0.17, 0.14, 3.5, 10);
+  const leg = new THREE.Mesh(legGeo, bodyMat.clone());
+  leg.position.set(sx * 0.35, -0.4, 0);
+  bodyGroup.add(leg);
+  bodyMeshes.push(leg);
+}
+
+// Arms
+for (const sx of [-1, 1]) {
+  const armGeo = new THREE.CylinderGeometry(0.12, 0.1, 2.8, 8);
+  const arm = new THREE.Mesh(armGeo, bodyMat.clone());
+  arm.position.set(sx * 0.85, 3.8, 0);
+  arm.rotation.z = sx * 0.15;
+  bodyGroup.add(arm);
+  bodyMeshes.push(arm);
+}
+
+// ── Organs ──
+
+// Brain
+createOrgan('brain', new THREE.SphereGeometry(0.35, 20, 16), 0xdda0dd, [0, 6.35, 0], 0.25);
+
+// Nasal cavity
+const nasalGeo = new THREE.SphereGeometry(0.12, 12, 10);
+nasalGeo.scale(0.8, 1.2, 1);
+createOrgan('nasal', nasalGeo, 0xFF006E, [0, 6.0, 0.35], 0.3);
+
+// Pharynx/Larynx
+const pharGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.5, 10);
+createOrgan('pharynx', pharGeo, 0xFF006E, [0, 5.5, 0.05], 0.25);
+
+// Trachea
+const tracheaGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.0, 10);
+createOrgan('trachea', tracheaGeo, 0x3A86FF, [0, 4.8, 0], 0.35);
+
+// Main bronchi
+for (const sx of [-1, 1]) {
+  const bronchGeo = new THREE.CylinderGeometry(0.05, 0.04, 0.8, 8);
+  const bronch = createOrgan(`bronchus_${sx>0?'R':'L'}`, bronchGeo, 0x3A86FF, [sx*0.3, 4.1, 0], 0.3);
+  bronch.rotation.z = sx * 0.6;
+}
+
+// Lungs
+for (const sx of [-1, 1]) {
+  const lungGeo = new THREE.SphereGeometry(0.7, 20, 16);
+  lungGeo.scale(0.8, 1.2, 0.6);
+  const lung = createOrgan(`lung_${sx>0?'R':'L'}`, lungGeo, 0x3A86FF, [sx*0.55, 3.7, 0], 0.12);
+}
+
+// Bronchiolar tree (simplified tubes)
+for (const sx of [-1, 1]) {
+  for (let i = 0; i < 4; i++) {
+    const angle = (i/4)*Math.PI*0.8 - Math.PI*0.4;
+    const bGeo = new THREE.CylinderGeometry(0.02, 0.015, 0.5, 6);
+    const b = createOrgan(`bb_${sx}_${i}`, bGeo, 0x8AC926, [sx*(0.3+Math.sin(angle)*0.3), 3.6+Math.cos(angle)*0.3, Math.sin(angle)*0.1], 0.25);
+    b.rotation.z = sx * (0.3 + i*0.15);
+    b.rotation.x = angle * 0.3;
+  }
+}
+
+// Alveolar clusters
+for (const sx of [-1, 1]) {
+  for (let i = 0; i < 6; i++) {
+    const th = (i/6)*Math.PI*2;
+    const alvGeo = new THREE.SphereGeometry(0.08, 8, 6);
+    createOrgan(`alv_${sx}_${i}`, alvGeo, 0xFFBE0B,
+      [sx*(0.4+Math.cos(th)*0.25), 3.2+Math.sin(th)*0.4, Math.sin(th)*0.15], 0.2);
+  }
+}
+
+// Heart
+const heartGeo = new THREE.SphereGeometry(0.22, 14, 12);
+heartGeo.scale(1, 1.2, 0.8);
+createOrgan('heart', heartGeo, 0xe63946, [-0.1, 3.7, 0.2], 0.35);
+
+// Liver
+const liverGeo = new THREE.SphereGeometry(0.4, 16, 12);
+liverGeo.scale(1.3, 0.6, 0.5);
+createOrgan('liver', liverGeo, 0xa0522d, [-0.15, 2.7, 0.15], 0.25);
+
+// Kidneys
+for (const sx of [-1, 1]) {
+  const kidneyGeo = new THREE.SphereGeometry(0.15, 12, 10);
+  kidneyGeo.scale(0.7, 1, 0.5);
+  createOrgan(`kidney_${sx>0?'R':'L'}`, kidneyGeo, 0xcd5c5c, [sx*0.4, 2.5, -0.1], 0.25);
+}
+
+// Stomach
+const stomachGeo = new THREE.SphereGeometry(0.25, 14, 10);
+stomachGeo.scale(1, 0.8, 0.6);
+createOrgan('stomach', stomachGeo, 0xd4a574, [0.2, 2.9, 0.1], 0.2);
+
+// ── Airway centerline (for particle paths) ──
+const airwayPath = [
+  new THREE.Vector3(0, 6.8, 0.3),     // Nose entrance
+  new THREE.Vector3(0, 6.0, 0.35),    // Nasal cavity
+  new THREE.Vector3(0, 5.5, 0.1),     // Pharynx
+  new THREE.Vector3(0, 5.2, 0),       // Larynx
+  new THREE.Vector3(0, 4.8, 0),       // Trachea top
+  new THREE.Vector3(0, 4.3, 0),       // Trachea bottom (carina)
+];
+
+const bronchiPathL = [
+  new THREE.Vector3(0, 4.3, 0),
+  new THREE.Vector3(-0.2, 4.1, 0),
+  new THREE.Vector3(-0.4, 3.9, 0),
+  new THREE.Vector3(-0.55, 3.7, 0),
+  new THREE.Vector3(-0.65, 3.5, 0),
+];
+const bronchiPathR = [
+  new THREE.Vector3(0, 4.3, 0),
+  new THREE.Vector3(0.2, 4.1, 0),
+  new THREE.Vector3(0.4, 3.9, 0),
+  new THREE.Vector3(0.55, 3.7, 0),
+  new THREE.Vector3(0.65, 3.5, 0),
+];
+
+const alveoliTargetsL = [
+  new THREE.Vector3(-0.6, 3.2, 0.1), new THREE.Vector3(-0.7, 3.4, -0.1),
+  new THREE.Vector3(-0.5, 3.0, 0.15), new THREE.Vector3(-0.4, 3.6, 0.1),
+];
+const alveoliTargetsR = [
+  new THREE.Vector3(0.6, 3.2, 0.1), new THREE.Vector3(0.7, 3.4, -0.1),
+  new THREE.Vector3(0.5, 3.0, 0.15), new THREE.Vector3(0.4, 3.6, 0.1),
+];
+
+// Blood paths for UFP translocation
+const bloodPaths = [
+  // To liver
+  [new THREE.Vector3(-0.1,3.7,0.2), new THREE.Vector3(-0.1,3.2,0.15), new THREE.Vector3(-0.15,2.7,0.15)],
+  // To kidney
+  [new THREE.Vector3(-0.1,3.7,0.2), new THREE.Vector3(-0.2,3.0,0), new THREE.Vector3(-0.4,2.5,-0.1)],
+  // To brain
+  [new THREE.Vector3(-0.1,3.7,0.2), new THREE.Vector3(0,4.5,0.1), new THREE.Vector3(0,5.5,0), new THREE.Vector3(0,6.35,0)],
+];
+
+// Draw airway tubes
+function createTubePath(points, radius, color, opacity) {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const tubeGeo = new THREE.TubeGeometry(curve, 20, radius, 8, false);
+  const mat = new THREE.MeshPhongMaterial({
+    color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(tubeGeo, mat);
+  bodyGroup.add(mesh);
+  return mesh;
+}
+
+createTubePath(airwayPath, 0.04, 0x3A86FF, 0.15);
+createTubePath(bronchiPathL, 0.03, 0x3A86FF, 0.12);
+createTubePath(bronchiPathR, 0.03, 0x3A86FF, 0.12);
+
+// Blood vessels (faint)
+for (const bp of bloodPaths) {
+  createTubePath(bp, 0.015, 0xe63946, 0.08);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 3D PARTICLE SYSTEM
+// ═══════════════════════════════════════════════════════════════
+const MAX_PARTICLES = 1000;
+const particleGeo = new THREE.BufferGeometry();
+const positions = new Float32Array(MAX_PARTICLES * 3);
+const colors = new Float32Array(MAX_PARTICLES * 3);
+const sizes = new Float32Array(MAX_PARTICLES);
+particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+particleGeo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+const particleMat = new THREE.PointsMaterial({
+  size: 0.06,
+  vertexColors: true,
+  transparent: true,
+  opacity: 0.9,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  sizeAttenuation: true,
+});
+
+const particleSystem = new THREE.Points(particleGeo, particleMat);
+scene.add(particleSystem);
+
+// Glow sprites
+const glowParticles = [];
+
+class Particle3D {
+  constructor(dp_um, binColor) {
+    this.dp_um = dp_um;
+    this.dp = dp_um * 1e-6;
+    this.color = new THREE.Color(binColor);
+    this.pos = new THREE.Vector3(
+      (Math.random()-0.5)*0.15,
+      7.2 + Math.random()*0.5,
+      0.3 + (Math.random()-0.5)*0.1
+    );
+    this.age = 0;
+    this.phase = 'inhaling';
+    this.brownianScale = Math.sqrt(Ddiff(this.dp) * 1e6);
+    this.size = Math.max(0.03, Math.min(0.12, dp_um * 0.02 + 0.02));
+    this.pathProgress = 0;
+    this.depositedAt = null;
+    this.side = Math.random() > 0.5 ? 'L' : 'R';
+
+    // Fate determination from ICRP 66
+    const dep = computeDeposition(dp_um);
+    const r = Math.random();
+    const cumET = dep.ET, cumBB = cumET+dep.BB, cumbb = cumBB+dep.bb, cumAI = cumbb+dep.AI;
+    if (r < cumET) { this.fate = 'ET'; this.fateP = 0.1+Math.random()*0.3; }
+    else if (r < cumBB) { this.fate = 'BB'; this.fateP = 0.55+Math.random()*0.15; }
+    else if (r < cumbb) { this.fate = 'bb'; this.fateP = 0.75+Math.random()*0.1; }
+    else if (r < cumAI) {
+      this.fate = 'AI'; this.fateP = 0.92+Math.random()*0.08;
+      if (dp_um < 0.1 && Math.random() < 0.25) this.willTranslocate = true;
+    }
+    else { this.fate = 'exhaled'; this.fateP = 1; }
+
+    this.buildPath();
+  }
+
+  buildPath() {
+    const bronchi = this.side==='L' ? bronchiPathL : bronchiPathR;
+    const alvTargets = this.side==='L' ? alveoliTargetsL : alveoliTargetsR;
+    const alvT = alvTargets[Math.floor(Math.random()*alvTargets.length)];
+
+    if (this.fate === 'ET') this.fullPath = airwayPath.slice(0, Math.max(2, Math.floor(airwayPath.length*this.fateP)));
+    else if (this.fate === 'BB') this.fullPath = [...airwayPath, ...bronchi.slice(1,3)];
+    else if (this.fate === 'bb') this.fullPath = [...airwayPath, ...bronchi.slice(1)];
+    else this.fullPath = [...airwayPath, ...bronchi.slice(1), alvT];
+  }
+
+  update(dt) {
+    this.age += dt;
+
+    if (this.phase === 'inhaling') {
+      this.pathProgress += dt * (0.15 + 0.05/Math.max(this.dp_um, 0.01));
+      // Brownian displacement
+      this.pos.x += (Math.random()-0.5)*this.brownianScale*0.3*dt;
+      this.pos.z += (Math.random()-0.5)*this.brownianScale*0.15*dt;
+      // Gravity
+      this.pos.y -= Vts(this.dp)*500*dt;
+
+      const p = Math.min(this.pathProgress, 1);
+      const n = this.fullPath.length-1;
+      const idx = Math.min(Math.floor(p*n), n-1);
+      const frac = p*n - idx;
+      const a = this.fullPath[idx], b = this.fullPath[Math.min(idx+1, this.fullPath.length-1)];
+      this.pos.lerpVectors(a, b, frac);
+      // Add brownian offset
+      this.pos.x += (Math.random()-0.5)*this.brownianScale*0.2;
+      this.pos.z += (Math.random()-0.5)*this.brownianScale*0.1;
+
+      if (this.pathProgress >= 1) {
+        if (this.fate === 'exhaled') { this.phase = 'exhaled'; }
+        else { this.phase = 'deposited'; this.depositedAt = this.age; }
+      }
+    } else if (this.phase === 'deposited' && this.willTranslocate && this.age - this.depositedAt > 2) {
+      this.phase = 'translocating';
+      this.bloodPath = bloodPaths[Math.floor(Math.random()*bloodPaths.length)];
+      this.bloodProgress = 0;
+      this.color = new THREE.Color(0xe63946);
+    } else if (this.phase === 'translocating') {
+      this.bloodProgress += dt * 0.15;
+      if (this.bloodProgress >= 1) this.phase = 'deposited_systemic';
+      const p = Math.min(this.bloodProgress, 1);
+      const n = this.bloodPath.length-1;
+      const idx = Math.min(Math.floor(p*n), n-1);
+      const frac = p*n - idx;
+      this.pos.lerpVectors(this.bloodPath[idx], this.bloodPath[Math.min(idx+1, this.bloodPath.length-1)], frac);
+    } else if (this.phase === 'deposited') {
+      // Gentle pulse
+      this.size = Math.max(0.03, this.size * (1 + Math.sin(this.age*3)*0.003));
+    }
+
+    return this.age < 30;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// UI SETUP
+// ═══════════════════════════════════════════════════════════════
+const toggleContainer = document.getElementById('pm-toggle');
+Object.entries(PM_BINS).forEach(([key, info]) => {
+  const btn = document.createElement('button');
+  btn.className = 'pm-btn' + (key===currentBin ? ' active' : '');
+  btn.textContent = key;
+  btn.style.setProperty('--btn-color', info.hex);
+  if (key===currentBin) {
+    btn.style.borderColor = info.hex;
+    btn.style.color = info.hex;
+    btn.style.background = info.hex+'20';
+  }
+  btn.onclick = () => {
+    currentBin = key;
+    particles = [];
+    particleCount = 0;
+    document.querySelectorAll('.pm-btn').forEach(b => {
+      b.className = 'pm-btn';
+      b.style.borderColor = '#222244';
+      b.style.color = '#666688';
+      b.style.background = 'transparent';
+      b.style.boxShadow = 'none';
+    });
+    btn.className = 'pm-btn active';
+    btn.style.borderColor = info.hex;
+    btn.style.color = info.hex;
+    btn.style.background = info.hex+'20';
+    btn.style.boxShadow = `0 0 12px ${info.hex}33`;
+    updateUI();
+  };
+  toggleContainer.appendChild(btn);
+});
+
+function updateUI() {
+  const info = PM_BINS[currentBin];
+  const dep = computeDeposition(info.dp);
+
+  document.getElementById('main-title').style.background = `linear-gradient(135deg, ${info.hex}, #ffffff)`;
+  document.getElementById('main-title').style.webkitBackgroundClip = 'text';
+  document.getElementById('main-title').style.webkitTextFillColor = 'transparent';
+
+  document.getElementById('bin-label').textContent = info.label;
+  document.getElementById('bin-label').style.color = info.hex;
+  document.getElementById('bin-desc').textContent = info.desc;
+
+  const statsHTML = [
+    { label: 'Extrathoracic', val: dep.ET, color: '#FF006E' },
+    { label: 'Bronchial (BB)', val: dep.BB, color: '#3A86FF' },
+    { label: 'Bronchiolar (bb)', val: dep.bb, color: '#8AC926' },
+    { label: 'Alveolar (AI)', val: dep.AI, color: '#FFBE0B' },
+    { label: 'Exhaled', val: dep.exhaled, color: '#555577' },
+  ].map(s => `
+    <div class="stat-row"><span style="color:${s.color}">${s.label}</span><span>${(s.val*100).toFixed(1)}%</span></div>
+    <div class="stat-bar"><div class="stat-fill" style="width:${s.val*100}%;background:${s.color}"></div></div>
+  `).join('') + `<div style="text-align:center;font-weight:700;margin-top:8px;color:${info.hex}">Total: ${(dep.total*100).toFixed(1)}%</div>`;
+  document.getElementById('stats-content').innerHTML = statsHTML;
+
+  document.getElementById('physics-content').innerHTML = `
+    <div class="phys-row"><span>d<sub>ae</sub></span><span class="phys-val">${info.dp} μm</span></div>
+    <div class="phys-row"><span>C<sub>c</sub></span><span class="phys-val">${dep.Cc_val.toFixed(3)}</span></div>
+    <div class="phys-row"><span>D</span><span class="phys-val">${dep.D_val.toExponential(2)} m²/s</span></div>
+    <div class="phys-row"><span>V<sub>ts</sub></span><span class="phys-val">${dep.Vts_val.toExponential(2)} m/s</span></div>
+    <div class="phys-row"><span>τ</span><span class="phys-val">${dep.tau_val.toExponential(2)} s</span></div>
+    <div class="phys-row"><span>Kn</span><span class="phys-val">${dep.Kn.toFixed(3)}</span></div>
+  `;
+
+  const mech = info.dp < 0.1 ?
+    'Dominant: <b>Brownian diffusion</b>. UFPs translocate through alveolar epithelium → systemic circulation (brain, liver, kidneys).' :
+    info.dp < 1 ?
+    'Deposition minimum zone. Low Stk (weak impaction), low V<sub>ts</sub> (weak sedimentation), moderate D (residual diffusion).' :
+    info.dp < 3 ?
+    'Significant <b>sedimentation</b> in small airways. Gravitational settling time ∝ d²·C<sub>c</sub>.' :
+    'Dominant: <b>Inertial impaction</b> at bifurcations. Stk = τ·U/D<sub>aw</sub> >> 0.1 → high ET deposition.';
+  document.getElementById('mechanism').innerHTML = mech;
+}
+
+updateUI();
+
+// Controls
+document.getElementById('btn-pause').onclick = () => {
+  isRunning = !isRunning;
+  document.getElementById('btn-pause').textContent = isRunning ? '⏸ Pause' : '▶ Play';
+};
+document.getElementById('btn-reset').onclick = () => {
+  particles = [];
+  particleCount = 0;
+};
+document.getElementById('btn-wireframe').onclick = () => {
+  wireframeMode = !wireframeMode;
+  bodyMeshes.forEach(m => { m.material.wireframe = wireframeMode; });
+};
+document.getElementById('btn-xray').onclick = () => {
+  xrayMode = !xrayMode;
+  bodyMeshes.forEach(m => { m.material.opacity = xrayMode ? 0.01 : 0.04; });
+  Object.values(organMeshes).forEach(m => {
+    if (m.name.includes('lung')) m.material.opacity = xrayMode ? 0.25 : 0.12;
+    else m.material.opacity = xrayMode ? 0.5 : 0.25;
+  });
+};
+
+// ═══════════════════════════════════════════════════════════════
+// ANIMATION LOOP
+// ═══════════════════════════════════════════════════════════════
+let lastTime = 0;
+let spawnAccum = 0;
+
+function animate(timestamp) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+  lastTime = timestamp;
+
+  controls.update();
+
+  // Slow body rotation for ambiance
+  // bodyGroup.rotation.y += dt * 0.02;
+
+  if (isRunning) {
+    const info = PM_BINS[currentBin];
+
+    // Spawn
+    spawnAccum += dt * 2.5;
+    while (spawnAccum >= 1 && particles.length < MAX_PARTICLES) {
+      spawnAccum -= 1;
+      particles.push(new Particle3D(info.dp, info.color));
+      particleCount++;
+    }
+
+    // Update
+    particles = particles.filter(p => p.update(dt));
+
+    // Update buffer
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (i < particles.length) {
+        const p = particles[i];
+        positions[i*3] = p.pos.x;
+        positions[i*3+1] = p.pos.y;
+        positions[i*3+2] = p.pos.z;
+        colors[i*3] = p.color.r;
+        colors[i*3+1] = p.color.g;
+        colors[i*3+2] = p.color.b;
+        sizes[i] = p.size;
+      } else {
+        positions[i*3] = 0;
+        positions[i*3+1] = -100;
+        positions[i*3+2] = 0;
+        sizes[i] = 0;
+      }
+    }
+    particleGeo.attributes.position.needsUpdate = true;
+    particleGeo.attributes.color.needsUpdate = true;
+    particleGeo.attributes.size.needsUpdate = true;
+
+    // Update live count
+    if (Math.random() < 0.1) {
+      document.getElementById('live-count').textContent = `Active: ${particles.length} | Total emitted: ${particleCount}`;
+    }
+  }
+
+  // Organ glow effect based on deposition
+  const dep = computeDeposition(PM_BINS[currentBin].dp);
+  const time = timestamp * 0.001;
+  const pulse = 0.5 + Math.sin(time * 2) * 0.2;
+
+  // Highlight depositing regions
+  if (organMeshes.nasal) organMeshes.nasal.material.emissive = new THREE.Color(0xFF006E).multiplyScalar(dep.ET * pulse * 0.3);
+  if (organMeshes.pharynx) organMeshes.pharynx.material.emissive = new THREE.Color(0xFF006E).multiplyScalar(dep.ET * pulse * 0.2);
+  if (organMeshes.trachea) organMeshes.trachea.material.emissive = new THREE.Color(0x3A86FF).multiplyScalar(dep.BB * pulse * 0.3);
+
+  ['lung_L','lung_R'].forEach(k => {
+    if (organMeshes[k]) organMeshes[k].material.emissive = new THREE.Color(0x3A86FF).multiplyScalar((dep.BB+dep.bb) * pulse * 0.15);
+  });
+
+  // Alveoli glow
+  Object.keys(organMeshes).filter(k => k.startsWith('alv_')).forEach(k => {
+    organMeshes[k].material.emissive = new THREE.Color(0xFFBE0B).multiplyScalar(dep.AI * pulse * 0.4);
+  });
+
+  if (organMeshes.heart) organMeshes.heart.material.emissive = new THREE.Color(0xe63946).multiplyScalar(0.05 + Math.sin(time*4)*0.05);
+
+  // UFP systemic targets
+  if (PM_BINS[currentBin].dp < 0.1) {
+    if (organMeshes.brain) organMeshes.brain.material.emissive = new THREE.Color(0xdda0dd).multiplyScalar(0.1 * pulse);
+    if (organMeshes.liver) organMeshes.liver.material.emissive = new THREE.Color(0xa0522d).multiplyScalar(0.1 * pulse);
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate(0);
+
+// Fade nav hint
+setTimeout(() => { document.getElementById('nav-hint').style.opacity = '0'; }, 5000);
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
